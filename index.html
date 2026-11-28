@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>波耳原子模型：發射與吸收光譜模擬 (H / He+)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            background-color: #020617;
+            color: #e2e8f0;
+            font-family: 'Noto Sans TC', sans-serif;
+            overflow: hidden;
+        }
+        canvas {
+            touch-action: none;
+        }
+        .spectrum-gradient {
+            background: linear-gradient(to right, 
+                #4b0082 0%,   /* ~380nm */
+                #0000ff 20%,  /* ~450nm */
+                #00ff00 45%,  /* ~520nm */
+                #ffff00 60%,  /* ~580nm */
+                #ffa500 75%,  /* ~620nm */
+                #ff0000 100%  /* ~750nm */
+            );
+        }
+        .line-glow {
+            box-shadow: 0 0 8px currentColor;
+        }
+        .dark-line {
+            background-color: black;
+            box-shadow: 0 0 2px rgba(0,0,0,0.8);
+            width: 3px; /* Thicker lines for visibility */
+        }
+        /* Button Styles - Doubled Size */
+        .orbit-btn {
+            position: absolute;
+            width: 40px;  
+            height: 40px; 
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px; 
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.2s;
+            z-index: 10;
+            background: rgba(30, 41, 59, 0.9);
+            border: 2px solid #475569;
+            color: #94a3b8;
+        }
+        .orbit-btn:hover {
+            background: #38bdf8;
+            color: black;
+            border-color: #38bdf8;
+            transform: scale(1.1);
+        }
+        .orbit-btn.active {
+            background: #38bdf8;
+            color: black;
+            box-shadow: 0 0 15px #38bdf8;
+            border-color: #fff;
+        }
+        /* Atom Selector Buttons */
+        .atom-btn {
+            flex: 1;
+            padding: 8px;
+            border: 2px solid #475569;
+            border-radius: 8px;
+            font-weight: bold;
+            color: #94a3b8;
+            background: rgba(30, 41, 59, 0.5);
+            transition: all 0.2s;
+        }
+        .atom-btn.active {
+            border-color: #38bdf8;
+            background: rgba(56, 189, 248, 0.2);
+            color: #38bdf8;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.2);
+        }
+        .atom-btn:hover:not(.active) {
+            background: rgba(255, 255, 255, 0.05);
+            border-color: #94a3b8;
+        }
+        /* Scrollbar width increase */
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 10px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background-color: #475569;
+            border-radius: 5px;
+        }
+    </style>
+</head>
+<body class="h-screen flex flex-col lg:flex-row">
+
+    <!-- Left Panel: Visualization -->
+    <div class="relative flex-1 bg-slate-950 flex flex-col">
+        
+        <!-- Header - Fonts Doubled -->
+        <div class="absolute top-4 left-4 z-10 pointer-events-none">
+            <h1 class="text-5xl font-bold text-sky-400 drop-shadow-lg mb-2">波耳原子模型模擬</h1>
+            <p class="text-xl text-slate-400 max-w-2xl mt-1 leading-relaxed">
+                <span class="text-yellow-400 font-bold">往外跳 (n↑)</span> = 吸收光譜 (暗線) <br>
+                <span class="text-pink-400 font-bold">往內跳 (n↓)</span> = 發射光譜 (明線)
+            </p>
+        </div>
+
+        <!-- Atom Canvas Container -->
+        <div class="flex-1 relative overflow-hidden flex items-center justify-center" id="canvasContainer">
+            <!-- Orbit Buttons overlay will be injected by JS -->
+            <div id="orbitControls" class="absolute inset-0 pointer-events-none"></div>
+            <canvas id="atomCanvas" class="w-full h-full object-contain"></canvas>
+            
+            <!-- Photon Animation Layer -->
+            <canvas id="photonCanvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+        </div>
+
+        <!-- Spectra Panel - Fonts Doubled -->
+        <div class="h-80 bg-slate-900 border-t border-slate-800 p-6 flex flex-col gap-6 z-20">
+            
+            <!-- Absorption Spectrum -->
+            <div class="flex flex-col gap-2">
+                <div class="flex justify-between text-xl text-slate-400 px-1 font-bold">
+                    <span>吸收光譜 (Absorption)</span>
+                    <button onclick="resetSpectra()" class="text-red-400 hover:text-red-300 text-lg">清除 ↺</button>
+                </div>
+                <div class="relative h-20 w-full rounded border-2 border-slate-700 overflow-hidden spectrum-gradient" id="absorptionStrip">
+                    <!-- Dark lines go here -->
+                </div>
+            </div>
+
+            <!-- Emission Spectrum -->
+            <div class="flex flex-col gap-2">
+                <div class="text-xl text-slate-400 px-1 font-bold">
+                    <span>發射光譜 (Emission)</span>
+                </div>
+                <div class="relative h-20 w-full bg-black rounded border-2 border-slate-700 overflow-hidden" id="emissionStrip">
+                    <!-- Colored lines go here -->
+                    <div class="absolute inset-0 opacity-10 pointer-events-none spectrum-gradient"></div> 
+                </div>
+                <!-- Wavelength Scale - Fonts Doubled -->
+                <div class="flex justify-between text-lg text-slate-500 font-mono mt-1 px-1 font-bold">
+                    <span>400nm</span>
+                    <span>500nm</span>
+                    <span>600nm</span>
+                    <span>700nm</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Right Panel: Info & Physics -->
+    <div class="w-full lg:w-[450px] bg-slate-900 border-l border-slate-800 p-6 flex flex-col overflow-y-auto custom-scrollbar">
+        
+        <!-- Atom Selector -->
+        <div class="flex gap-4 mb-4">
+            <button id="btn-h" onclick="setAtom(1)" class="atom-btn active text-lg">
+                氫原子 (H, Z=1)
+            </button>
+            <button id="btn-he" onclick="setAtom(2)" class="atom-btn text-lg">
+                氦離子 (He+, Z=2)
+            </button>
+        </div>
+
+        <!-- Compact Reset Button -->
+        <button onclick="resetSimulation()" class="w-full mb-2 py-1 bg-red-900/30 hover:bg-red-900/50 border border-red-900 text-red-200 rounded transition-colors text-base font-bold flex items-center justify-center gap-2">
+            ↺ 重置模擬 (Reset)
+        </button>
+
+        <!-- Compact Status Block -->
+        <div class="mb-4 p-2 bg-slate-800/50 rounded-lg border border-slate-700">
+            <h2 class="text-xs font-bold text-slate-300 uppercase tracking-widest mb-1">當前狀態</h2>
+            <div class="flex justify-between items-center mb-1">
+                <span class="text-slate-400 text-base font-bold">主量子數 (n):</span>
+                <span id="nDisplay" class="text-2xl font-mono font-bold text-sky-400">1</span>
+            </div>
+            <div class="flex justify-between items-center">
+                <span class="text-slate-400 text-base font-bold">能量 (eV):</span>
+                <span id="eDisplay" class="text-xl font-mono text-emerald-400">-13.60</span>
+            </div>
+        </div>
+
+        <!-- Energy Level Diagram Canvas -->
+        <div class="mb-4 flex-1 min-h-[450px] bg-slate-950 rounded-xl border border-slate-700 relative">
+             <div class="absolute top-4 left-4 text-xl text-slate-400 font-bold pointer-events-none">能階示意圖 (Energy Levels)</div>
+             <canvas id="energyCanvas" class="w-full h-full block"></canvas>
+        </div>
+        
+        <div id="atomInfo" class="text-sm text-slate-500 text-center italic">
+            <!-- Dynamic text injected here -->
+        </div>
+
+    </div>
+
+    <script>
+        // --- Configuration ---
+        const ORBIT_COLORS = ['#cbd5e1', '#94a3b8', '#64748b', '#475569', '#334155', '#1e293b', '#0f172a'];
+        const MAX_N = 7;
+        
+        // --- State ---
+        let state = {
+            Z: 1, // Atomic Number: 1 for H, 2 for He+
+            n: 1,
+            targetN: 1,
+            isTransitioning: false,
+            transitionProgress: 0, // 0 to 1
+            electronAngle: 0,
+            photons: [],
+            energyPhotons: [] 
+        };
+
+        // --- Canvas Setup ---
+        const canvas = document.getElementById('atomCanvas');
+        const pCanvas = document.getElementById('photonCanvas');
+        const eCanvas = document.getElementById('energyCanvas'); 
+        
+        const ctx = canvas.getContext('2d');
+        const pCtx = pCanvas.getContext('2d');
+        const eCtx = eCanvas.getContext('2d');
+        
+        let cx, cy, width, height;
+        let ew, eh; 
+
+        function resize() {
+            const container = document.getElementById('canvasContainer');
+            width = container.clientWidth;
+            height = container.clientHeight;
+            
+            canvas.width = width;
+            canvas.height = height;
+            pCanvas.width = width;
+            pCanvas.height = height;
+            
+            cx = width / 2;
+            cy = height / 2;
+            
+            // Resize Energy Canvas
+            ew = eCanvas.parentElement.clientWidth;
+            eh = eCanvas.parentElement.clientHeight;
+            eCanvas.width = ew;
+            eCanvas.height = eh;
+            
+            positionButtons();
+            // Force redraw immediately
+            if(!state.isTransitioning) {
+                 drawEnergyLevels();
+            }
+        }
+        window.addEventListener('resize', resize);
+
+        // --- Atom Switching ---
+        function setAtom(z) {
+            if (state.Z === z) return;
+            state.Z = z;
+            
+            // Update Buttons
+            document.getElementById('btn-h').classList.toggle('active', z===1);
+            document.getElementById('btn-he').classList.toggle('active', z===2);
+            
+            // Update Info Text
+            const info = document.getElementById('atomInfo');
+            if (z === 2) {
+                info.innerText = "注意：此為類氫離子 (He+)，其能階能量為氫原子的 4 倍 (Z²)。";
+            } else {
+                info.innerText = "";
+            }
+
+            resetSimulation();
+        }
+
+        // --- Physics Helpers ---
+        function getEnergy(n) { 
+            // E = -13.6 * Z^2 / n^2
+            return -13.6 * state.Z * state.Z / (n * n); 
+        }
+
+        function getRadius(n) { 
+            // Visual Radius approximation
+            // Real physics: r ~ n^2 / Z. 
+            // To visualize "tighter" binding for He+, we shrink it slightly, but not full 50% for visibility.
+            // Let's use a scale factor: if Z=2, scale is 0.8
+            const scale = state.Z === 1 ? 1.0 : 0.8;
+            return (40 + (n * 38)) * scale; 
+        }
+        
+        // Helper to map Energy to Y coordinate in Energy Canvas
+        function getEnergyY(E) {
+            if(!eh) return 0;
+            const padTop = 60; 
+            const padBot = 40;
+            const plotH = eh - padTop - padBot;
+            
+            // Dynamic Scale based on Ground State Energy
+            // H (Z=1) Ground: -13.6 -> Scale fits -14
+            // He+ (Z=2) Ground: -54.4 -> Scale fits -55
+            const maxE = state.Z === 1 ? 14 : 55;
+            
+            const eVScale = plotH / maxE; 
+            return padTop + (Math.abs(E) * eVScale);
+        }
+
+        function getCurrentVisualRadius() {
+            if (!state.isTransitioning) return getRadius(state.n);
+            const r1 = getRadius(state.n); 
+            const r2 = getRadius(state.targetN); 
+            const t = state.transitionProgress;
+            const ease = t < .5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
+            return r1 + (r2 - r1) * ease;
+        }
+        
+        function getCurrentVisualEnergy() {
+            if (!state.isTransitioning) return getEnergy(state.n);
+            const e1 = getEnergy(state.n); 
+            const e2 = getEnergy(state.targetN);
+            const t = state.transitionProgress;
+            const ease = t < .5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
+            return e1 + (e2 - e1) * ease;
+        }
+
+        function calculateWavelength(n1, n2) {
+            // 1/lambda = R * Z^2 * (1/n1^2 - 1/n2^2)
+            // lambda = 1 / ( ... )
+            // For H (Z=1): 91.16 / term
+            // For He+ (Z=2): 91.16 / (4 * term)
+            
+            const term = Math.abs((1/(n1*n1)) - (1/(n2*n2)));
+            if (term === 0) return 0;
+            
+            const constant = 91.16 / (state.Z * state.Z);
+            return constant / term;
+        }
+
+        function wavelengthToColor(wl) {
+            if (wl < 380) return "#a855f7"; 
+            if (wl > 750) return "#ef4444"; 
+            if(wl >= 380 && wl < 440) return "#8b5cf6"; 
+            if(wl >= 440 && wl < 490) return "#06b6d4"; 
+            if(wl >= 490 && wl < 510) return "#22c55e"; 
+            if(wl >= 510 && wl < 580) return "#eab308"; 
+            if(wl >= 580 && wl < 645) return "#f97316"; 
+            if(wl >= 645 && wl <= 780) return "#ef4444"; 
+            return "#ffffff";
+        }
+
+        function getWavelengthPosition(wl) {
+            const minW = 380;
+            const maxW = 750;
+            let pct = (wl - minW) / (maxW - minW) * 100;
+            return Math.max(0, Math.min(100, pct));
+        }
+
+        // --- Interaction ---
+        function positionButtons() {
+            const container = document.getElementById('orbitControls');
+            container.innerHTML = ''; 
+            const angle = Math.PI / 4; 
+            for(let n=1; n<=MAX_N; n++) {
+                const r = getRadius(n);
+                const btn = document.createElement('div');
+                btn.className = `orbit-btn pointer-events-auto ${n === state.n ? 'active' : ''}`;
+                btn.innerText = n;
+                const bx = cx + Math.cos(angle) * r - 20; 
+                const by = cy + Math.sin(angle) * r - 20;
+                btn.style.left = `${bx}px`;
+                btn.style.top = `${by}px`;
+                btn.onclick = () => tryTransition(n);
+                container.appendChild(btn);
+            }
+        }
+
+        function tryTransition(targetN) {
+            if (state.isTransitioning || targetN === state.n) return;
+            
+            const nLower = Math.min(state.n, targetN);
+            const nUpper = Math.max(state.n, targetN);
+            const wavelength = calculateWavelength(nLower, nUpper);
+            const color = wavelengthToColor(wavelength);
+            const isVisible = (wavelength >= 380 && wavelength <= 750);
+            
+            state.targetN = targetN;
+            state.isTransitioning = true;
+            state.transitionProgress = 0;
+            
+            // 1. ABSORPTION (Going Up)
+            if (targetN > state.n) {
+                // -- Atom View --
+                const r = getCurrentVisualRadius(); 
+                const ex = cx + Math.cos(state.electronAngle) * r;
+                const ey = cy + Math.sin(state.electronAngle) * r;
+                spawnPhoton('in', color, ex, ey);
+                
+                // -- Energy Diagram View --
+                const startY = getEnergyY(getEnergy(state.n));
+                spawnEnergyPhoton('in', color, startY);
+
+                setTimeout(() => addSpectrumLine('absorb', wavelength, color, isVisible), 1500);
+            } 
+            // 2. EMISSION (Going Down)
+            else {
+                setTimeout(() => {
+                    // -- Atom View --
+                    const r = getCurrentVisualRadius(); 
+                    const ex = cx + Math.cos(state.electronAngle) * r;
+                    const ey = cy + Math.sin(state.electronAngle) * r;
+                    spawnPhoton('out', color, ex, ey);
+                    
+                    // -- Energy Diagram View --
+                    const curE = getCurrentVisualEnergy();
+                    const curY = getEnergyY(curE);
+                    spawnEnergyPhoton('out', color, curY);
+
+                    addSpectrumLine('emit', wavelength, color, isVisible);
+                }, 400); 
+            }
+            
+            document.querySelectorAll('.orbit-btn').forEach(b => {
+                b.classList.remove('active');
+                if(parseInt(b.innerText) === targetN) b.classList.add('active');
+            });
+        }
+
+        function addSpectrumLine(type, wl, color, isVisible) {
+            if (!isVisible) return; 
+
+            const pct = getWavelengthPosition(wl);
+            const containerId = type === 'absorb' ? 'absorptionStrip' : 'emissionStrip';
+            const container = document.getElementById(containerId);
+            
+            const line = document.createElement('div');
+            line.style.left = `${pct}%`;
+            line.className = 'absolute top-0 bottom-0 transition-opacity duration-500 opacity-0';
+            
+            if (type === 'absorb') {
+                line.className += ' dark-line';
+            } else {
+                line.style.width = '4px'; 
+                line.style.backgroundColor = color;
+                line.className += ' line-glow shadow-[0_0_15px_currentColor]';
+            }
+            container.appendChild(line);
+            requestAnimationFrame(() => line.classList.remove('opacity-0'));
+        }
+
+        function resetSpectra() {
+            document.getElementById('absorptionStrip').innerHTML = '';
+            document.getElementById('emissionStrip').innerHTML = '<div class="absolute inset-0 opacity-10 pointer-events-none spectrum-gradient"></div>';
+        }
+
+        function resetSimulation() {
+            state.n = 1;
+            state.targetN = 1;
+            state.isTransitioning = false;
+            state.transitionProgress = 0;
+            state.photons = [];
+            state.energyPhotons = [];
+            
+            document.getElementById('nDisplay').innerText = '1';
+            document.getElementById('eDisplay').innerText = getEnergy(1).toFixed(2);
+            
+            resetSpectra();
+            positionButtons();
+            drawEnergyLevels(); 
+        }
+
+        // --- Helper: Get Font Size per N ---
+        function getFontSizeForN(n) {
+            if (n === 1) return 24;
+            if (n === 2) return 20;
+            if (n === 3) return 16;
+            if (n === 4) return 14;
+            return 11;
+        }
+
+        // --- Drawing Energy Levels ---
+        function drawEnergyLevels() {
+            if(!ew || !eh) return;
+            eCtx.clearRect(0, 0, ew, eh);
+
+            const padTop = 60; 
+            const padBot = 40;
+            const plotH = eh - padTop - padBot;
+            
+            // Re-calculate mapping inside draw loop (or use helper)
+            // But we need to redraw axis lines/labels maybe? 
+            // Let's just draw grid lines implicitly by the levels.
+            
+            const mapEtoY = (eV) => getEnergyY(eV);
+
+            // Calculate physical positions
+            const levels = [];
+            for(let n=1; n<=MAX_N; n++) {
+                levels[n] = mapEtoY(getEnergy(n));
+            }
+
+            // Calculate Label Y positions (Smart Stacking)
+            const labelY = [];
+            labelY[MAX_N] = levels[MAX_N]; 
+            
+            for(let n = MAX_N - 1; n >= 1; n--) {
+                let physicalY = levels[n];
+                const sizeCurrent = getFontSizeForN(n);
+                const sizeAbove = getFontSizeForN(n+1);
+                const minSpacing = (sizeCurrent + sizeAbove) / 2 + 4; 
+                
+                let minAllowedY = labelY[n+1] + minSpacing;
+                
+                if (physicalY < minAllowedY) {
+                    labelY[n] = minAllowedY;
+                } else {
+                    labelY[n] = physicalY;
+                }
+            }
+
+            // Layout
+            const lineStart = 90;
+            const lineEnd = ew - 20;
+            const xLabel = 80; 
+            
+            eCtx.textAlign = 'right';
+            eCtx.textBaseline = 'middle';
+
+            for(let n=1; n<=MAX_N; n++) {
+                const E = getEnergy(n);
+                const yLine = levels[n];
+                const yText = labelY[n];
+                const fontSize = getFontSizeForN(n);
+                
+                // Draw Horizontal Energy Line
+                eCtx.beginPath();
+                eCtx.moveTo(lineStart, yLine); 
+                eCtx.lineTo(lineEnd, yLine);
+                eCtx.strokeStyle = (n===state.n || n===state.targetN) ? '#e2e8f0' : '#475569';
+                eCtx.lineWidth = (n===state.n || n===state.targetN) ? 3 : 1.5; 
+                eCtx.stroke();
+                
+                // Draw Label n=...
+                eCtx.fillStyle = '#38bdf8'; 
+                eCtx.font = `bold ${fontSize}px monospace`; 
+                eCtx.fillText(`n=${n}`, xLabel, yText); 
+                
+                // Draw Connector
+                if (Math.abs(yText - yLine) > 2) {
+                    eCtx.beginPath();
+                    eCtx.moveTo(xLabel + 2, yText); 
+                    eCtx.lineTo(lineStart, yLine); 
+                    eCtx.strokeStyle = '#64748b';
+                    eCtx.lineWidth = 1;
+                    eCtx.stroke();
+                }
+
+                // Energy value 
+                if (n <= 3 || n === MAX_N) {
+                   eCtx.fillStyle = '#34d399'; 
+                   eCtx.textAlign = 'left';
+                   eCtx.font = `${fontSize}px monospace`;
+                   eCtx.fillText(`${E.toFixed(2)}`, lineEnd + 10, yLine); 
+                   eCtx.textAlign = 'right';
+                }
+            }
+            
+            // Draw Electron Marker
+            const curE = getCurrentVisualEnergy();
+            const curY = mapEtoY(curE);
+            
+            eCtx.beginPath();
+            eCtx.arc(ew/2, curY, 8, 0, Math.PI*2); 
+            eCtx.fillStyle = '#38bdf8';
+            eCtx.shadowColor = '#38bdf8';
+            eCtx.shadowBlur = 10;
+            eCtx.fill();
+            eCtx.shadowBlur = 0;
+            
+            // Draw Transition Arrow
+            if (state.isTransitioning) {
+                const startY = mapEtoY(getEnergy(state.n));
+                const endY = mapEtoY(getEnergy(state.targetN));
+                
+                eCtx.beginPath();
+                eCtx.moveTo(ew/2 + 15, startY);
+                eCtx.lineTo(ew/2 + 15, endY);
+                eCtx.strokeStyle = state.targetN > state.n ? '#eab308' : '#f472b6'; 
+                eCtx.lineWidth = 4; 
+                eCtx.setLineDash([6, 6]);
+                eCtx.stroke();
+                eCtx.setLineDash([]);
+            }
+        }
+
+        // --- Energy Photons Logic ---
+        function spawnEnergyPhoton(dir, color, y) {
+            state.energyPhotons.push({
+                dir: dir, // 'in' or 'out'
+                progress: 0,
+                color: color,
+                y: y
+            });
+        }
+
+        function drawEnergyPhotons() {
+            // Update and Draw loop
+            for (let i = state.energyPhotons.length - 1; i >= 0; i--) {
+                let p = state.energyPhotons[i];
+                p.progress += 0.015; 
+                
+                if (p.progress >= 1.2) {
+                    state.energyPhotons.splice(i, 1);
+                    continue;
+                }
+
+                const centerX = ew / 2;
+                const dist = ew/2;
+                
+                if (p.dir === 'in') {
+                    // Absorption: Left -> Center (Left Absorb)
+                    const currentDistOffset = dist * (1 - p.progress);
+                    const x = centerX - currentDistOffset;
+                    // Angle 0 = Right direction
+                    drawWavePacket(eCtx, x, p.y, 0, p.color, 1-p.progress);
+                } else {
+                    // Emission: Center -> Right (Right Emit)
+                    const currentDist = p.progress * dist;
+                    const x = centerX + currentDist;
+                    // Angle 0 = Right direction
+                    drawWavePacket(eCtx, x, p.y, 0, p.color, 1-p.progress);
+                }
+            }
+        }
+
+        // --- Animation Loop ---
+        function spawnPhoton(dir, color, x, y) {
+            const angle = Math.atan2(y - cy, x - cx);
+            state.photons.push({
+                dir: dir, 
+                progress: 0,
+                color: color,
+                angle: angle, 
+                tx: x, 
+                ty: y  
+            });
+        }
+
+        function updateState() {
+            // Electron speed faster for higher Z? v ~ Z/n. So He+ is faster.
+            const zFactor = state.Z;
+            const effectiveN = state.isTransitioning ? (state.n + state.targetN)/2 : state.n;
+            state.electronAngle += (0.05 * zFactor) / effectiveN;
+            
+            if (state.isTransitioning) {
+                state.transitionProgress += 0.02; 
+                if (state.transitionProgress >= 1) {
+                    state.n = state.targetN;
+                    state.isTransitioning = false;
+                    state.transitionProgress = 0;
+                    
+                    document.getElementById('nDisplay').innerText = state.n;
+                    document.getElementById('eDisplay').innerText = getEnergy(state.n).toFixed(2);
+                }
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0,0,width,height);
+            pCtx.clearRect(0,0,width,height);
+            
+            // Draw Orbits
+            for(let n=1; n<=MAX_N; n++) {
+                const r = getRadius(n);
+                ctx.beginPath();
+                ctx.arc(cx, cy, r, 0, Math.PI*2);
+                ctx.strokeStyle = n === state.n ? '#38bdf8' : '#334155';
+                ctx.lineWidth = n === state.n ? 3 : 1.5; // Thicker lines
+                ctx.setLineDash([8, 8]); // Larger dash
+                ctx.stroke();
+                ctx.setLineDash([]);
+                
+                // Label - Font doubled
+                ctx.fillStyle = '#475569';
+                ctx.font = '20px monospace';
+                ctx.fillText(`n=${n}`, cx + r + 8, cy);
+            }
+            
+            // Draw Nucleus
+            ctx.beginPath();
+            // Larger nucleus for Z=2
+            const nucRadius = state.Z === 1 ? 10 : 14;
+            ctx.arc(cx, cy, nucRadius, 0, Math.PI*2); 
+            ctx.fillStyle = state.Z === 1 ? '#f87171' : '#f472b6'; // Red for H, Pink for He+
+            ctx.fill();
+            ctx.shadowColor = state.Z === 1 ? '#ef4444' : '#ec4899';
+            ctx.shadowBlur = 15;
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+            
+            // Proton Text
+            ctx.fillStyle = 'rgba(0,0,0,0.5)';
+            ctx.font = '10px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(state.Z === 1 ? 'H' : 'He+', cx, cy);
+
+
+            // Draw Electron
+            const currentR = getCurrentVisualRadius();
+            const ex = cx + Math.cos(state.electronAngle) * currentR;
+            const ey = cy + Math.sin(state.electronAngle) * currentR;
+            
+            ctx.beginPath();
+            ctx.arc(ex, ey, 8, 0, Math.PI*2); // Larger electron
+            ctx.fillStyle = '#38bdf8'; 
+            ctx.shadowColor = '#0ea5e9';
+            ctx.shadowBlur = 15;
+            ctx.fill();
+            ctx.shadowBlur = 0;
+
+            drawPhotons();
+            
+            // Energy Canvas
+            drawEnergyLevels();
+            drawEnergyPhotons();
+
+            updateState();
+            requestAnimationFrame(draw);
+        }
+
+        function drawPhotons() {
+            for (let i = state.photons.length - 1; i >= 0; i--) {
+                let p = state.photons[i];
+                p.progress += 0.01; 
+                
+                if (p.progress >= 1.2) {
+                    state.photons.splice(i, 1);
+                    continue;
+                }
+                
+                const maxDist = Math.max(width, height) / 1.5;
+                let px, py;
+                
+                if (p.dir === 'in') {
+                    const startDist = maxDist;
+                    const currentDistOffset = startDist * (1 - p.progress); 
+                    px = cx + Math.cos(p.angle) * (Math.hypot(p.tx-cx, p.ty-cy) + currentDistOffset);
+                    py = cy + Math.sin(p.angle) * (Math.hypot(p.tx-cx, p.ty-cy) + currentDistOffset);
+                    drawWavePacket(pCtx, px, py, p.angle + Math.PI, p.color, 1-p.progress);
+
+                } else {
+                    const currentDistTravelled = p.progress * maxDist;
+                    px = p.tx + Math.cos(p.angle) * currentDistTravelled;
+                    py = p.ty + Math.sin(p.angle) * currentDistTravelled;
+                    drawWavePacket(pCtx, px, py, p.angle, p.color, 1-p.progress);
+                }
+            }
+        }
+
+        function drawWavePacket(ctx, x, y, angle, color, opacity) {
+            if (opacity <= 0) return;
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(angle);
+            
+            ctx.beginPath();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 4; // Thicker wave
+            ctx.lineCap = 'round';
+            ctx.shadowColor = color;
+            ctx.shadowBlur = 8;
+            
+            const len = 60; // Longer wave
+            const freq = 0.3;
+            const amp = 8; // Larger amplitude
+            
+            for(let i=-len/2; i<len/2; i+=1) {
+                const taper = 1 - Math.abs(i)/(len/2);
+                const wy = Math.sin(i * freq) * amp * taper;
+                if(i===-len/2) ctx.moveTo(i, wy);
+                else ctx.lineTo(i, wy);
+            }
+            
+            ctx.globalAlpha = Math.min(1, opacity * 2); 
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        // Init
+        resize();
+        positionButtons();
+        requestAnimationFrame(draw);
+
+    </script>
+</body>
+</html>
